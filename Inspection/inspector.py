@@ -1,4 +1,5 @@
 import json
+import math
 from pathlib import Path
 
 
@@ -9,6 +10,8 @@ _PACKING_LIST_FILE = Path(__file__).with_name("packing_list.json")
 
 # Default confidence threshold — detections below this are ignored
 DEFAULT_CONFIDENCE_THRESHOLD = 0.50
+
+_INVARIANT_PLURALS = frozenset({"scissors"})
 
 
 # ---------------------------------------------------------------------------
@@ -73,14 +76,27 @@ def load_packing_list(filepath=None):
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+def _validate_probability(value, label):
+    """Validate that value is a finite number in [0.0, 1.0] (not bool)."""
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not math.isfinite(value)
+        or not (0.0 <= value <= 1.0)
+    ):
+        raise ValueError(
+            f"{label} must be a finite float in [0, 1]; got: {value!r}"
+        )
+    return float(value)
+
+
 def _validate_detection(detection):
-    """Raise ValueError if a single detection dict is malformed."""
+    """Validate and return a normalized copy of a single detection dict."""
     if not isinstance(detection, dict):
         raise ValueError(
             f"Each detection must be a dict; got {type(detection).__name__}."
         )
 
-    # --- class_name ---
     name = detection.get("class_name")
     if not isinstance(name, str) or not name.strip():
         raise ValueError(
@@ -88,39 +104,42 @@ def _validate_detection(detection):
             f"Got: {name!r}"
         )
 
-    # --- confidence ---
-    conf = detection.get("confidence")
-    if (
-        not isinstance(conf, (int, float))
-        or isinstance(conf, bool)
-        or not (0.0 <= conf <= 1.0)
-    ):
-        raise ValueError(
-            f"'confidence' for '{name}' must be a float in [0, 1]; "
-            f"got: {conf!r}"
-        )
+    conf = _validate_probability(
+        detection.get("confidence"), f"'confidence' for '{name}'"
+    )
 
-    # --- bbox ---
     bbox = detection.get("bbox")
     if (
         not isinstance(bbox, (list, tuple))
         or len(bbox) != 4
         or any(
-            not isinstance(v, (int, float)) or isinstance(v, bool)
+            not isinstance(v, (int, float))
+            or isinstance(v, bool)
+            or not math.isfinite(v)
             for v in bbox
         )
         or bbox[2] <= bbox[0]
         or bbox[3] <= bbox[1]
     ):
         raise ValueError(
-            f"'bbox' for '{name}' must be [x1, y1, x2, y2] with "
+            f"'bbox' for '{name}' must be finite [x1, y1, x2, y2] with "
             f"x2 > x1 and y2 > y1; got: {bbox!r}"
         )
 
+    return {
+        "class_name": name.strip(),
+        "confidence": conf,
+        "bbox": [float(v) for v in bbox],
+    }
+
 
 def _pluralise(count, singular):
-    """Return 'singular' or 'singulars' depending on count."""
-    return singular if count == 1 else singular + "s"
+    """Return singular or pluralized item name depending on count."""
+    if count == 1 or singular.lower() in _INVARIANT_PLURALS:
+        return singular
+    if singular.endswith(("x", "z", "ch", "sh", "s")):
+        return singular + "es"
+    return singular + "s"
 
 
 def _build_error_messages(expected, detected, unexpected):

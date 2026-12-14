@@ -454,6 +454,27 @@ class TestLoadPackingList(unittest.TestCase):
             os.unlink(tmp_path)
 
 
+class TestValidationAndNormalizationAdditions(unittest.TestCase):
+
+    def test_bbox_with_nan_raises(self):
+        d = make_detection("pencil", bbox=[0, 0, float("nan"), 20])
+        with self.assertRaises(ValueError):
+            inspect_package([d])
+
+    def test_bbox_with_inf_raises(self):
+        d = make_detection("pencil", bbox=[0, 0, float("inf"), 20])
+        with self.assertRaises(ValueError):
+            inspect_package([d])
+
+    def test_scissors_plural_invariant(self):
+        detections = correct_package() + [
+            make_detection("scissors"),
+            make_detection("scissors"),
+        ]
+        result = inspect_package(detections)
+        self.assertIn("2 unexpected scissors", result["error_messages"])
+
+
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
