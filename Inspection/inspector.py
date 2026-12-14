@@ -1,3 +1,45 @@
+"""
+inspector.py — Rule-based stationery package inspection logic
+=============================================================
+Compares object-detection outputs against the expected packing list
+(``packing_list.json``) and produces a structured pass/fail report.
+
+Aligned with the 4-class stationery dataset (``model_training/data.yaml``):
+    0: eraser
+    1: pencil
+    2: pencil sharpener  (detected, optional — not required in current kit)
+    3: ruler
+
+Public API
+----------
+- ``load_packing_list(filepath=None)``
+- ``inspect_package(detections, confidence_threshold=0.50, ...)``
+- ``detections_from_yolo(result, class_names=None)``
+- ``counts_from_yolo_label(label_path, class_names=None)``
+- ``evaluate_inspections(records, ...)``
+
+Report dictionary fields returned by ``inspect_package``
+--------------------------------------------------------
+- ``status`` (str): ``"correct"`` or ``"incorrect"``.
+- ``is_correct`` (bool): ``True`` when all required counts match and no
+  unexpected items are present.
+- ``expected_counts`` (dict[str, int]): Required item quantities.
+- ``detected_counts`` (dict[str, int]): Accepted detections per required item.
+- ``optional_items_detected`` (dict[str, int]): Accepted detections for
+  known optional items (e.g. ``"pencil sharpener"``).
+- ``unexpected_items`` (dict[str, int]): Accepted detections for items that
+  are neither required nor optional.
+- ``error_messages`` (list[str]): Human-readable discrepancy descriptions.
+- ``message`` (str): Single-line summary verdict.
+- ``skipped_low_confidence`` (int): Count of detections below threshold.
+- ``suppressed_duplicates`` (int): Count of overlapping detections suppressed
+  when ``iou_threshold`` is enabled.
+- ``accepted_detections`` (list[dict]): Normalized detections that passed
+  filtering and were counted.
+- ``skipped_detections`` (list[dict]): Normalized detections rejected for
+  low confidence.
+"""
+
 from collections.abc import Iterable
 import json
 import math
@@ -522,3 +564,154 @@ def counts_from_yolo_label(label_path, class_names=None):
         counts[name] = counts.get(name, 0) + 1
 
     return counts
+
+
+def _ground_truth_is_correct(
+    gt_counts, expected_counts, optional_allowed
+):
+    """Evaluate whether ground-truth item counts satisfy the packing list."""
+    if not isinstance(gt_counts, dict):
+        raise ValueError(
+            "'ground_truth_counts' must be a dict[str, int]; "
+            f"got {type(gt_counts).__name__}."
+        )
+
+    canonical_expected = {k.strip().lower(): k for k in expected_counts}
+    normalized_gt = {}
+
+    for raw_name, qty in gt_counts.items():
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise ValueError(f"Invalid item name in ground truth: {raw_name!r}")
+        if type(qty) is not int or qty < 0:
+            raise ValueError(
+                f"Ground-truth count for '{raw_name}' must be a non-negative "
+                f"int; got {qty!r}"
+            )
+        key = raw_name.strip().lower()
+        canonical_name = canonical_expected.get(key, raw_name.strip())
+        normalized_gt[canonical_name] = (
+            normalized_gt.get(canonical_name, 0) + qty
+        )
+
+    for item, exp_qty in expected_counts.items():
+        if normalized_gt.get(item, 0) != exp_qty:
+            return False, normalized_gt
+
+    for item, qty in normalized_gt.items():
+        if qty > 0 and item not in expected_counts and item.lower() not in optional_allowed:
+            return False, normalized_gt
+
+    return True, normalized_gt
+
+
+def evaluate_inspections(
+    records,
+    confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD,
+    packing_list_path=None,
+    optional_items=None,
+    iou_threshold=None,
+):
+    """Evaluate package-completeness accuracy across a batch of test kits.
+
+    Supports generating the ``Inspection Accuracy`` metric recorded in
+    ``results/final_evaluation.csv``.
+
+    Parameters
+    ----------
+    records : list[dict]
+        Each record must contain ``"detections"`` (list[dict]) and either
+        ``"ground_truth_counts"`` (dict[str, int]) or
+        ``"expected_is_correct"`` (bool).
+    """
+    if not isinstance(records, list) or not records:
+        raise ValueError("'records' must be a non-empty list of dicts.")
+
+    expected_counts = load_packing_list(packing_list_path)
+    optional_set = _normalize_optional_items(optional_items)
+    canonical_expected = {k.strip().lower() for k in expected_counts}
+    optional_allowed = optional_set - canonical_expected
+
+    correct_predictions = 0
+    tp_complete = 0
+    tn_incomplete = 0
+    fp_complete = 0
+    fn_incomplete = 0
+    exact_count_checks = 0
+    exact_count_matches = 0
+    per_package_results = []
+
+    for idx, record in enumerate(records):
+        if not isinstance(record, dict) or "detections" not in record:
+            raise ValueError(
+                f"Record at index {idx} must be a dict with 'detections'."
+            )
+
+        report = inspect_package(
+            record["detections"],
+            confidence_threshold=confidence_threshold,
+            packing_list_path=packing_list_path,
+            optional_items=optional_items,
+            iou_threshold=iou_threshold,
+        )
+        pred_correct = report["is_correct"]
+
+        if "expected_is_correct" in record:
+            gt_flag = record["expected_is_correct"]
+            if type(gt_flag) is not bool:
+                raise ValueError(
+                    f"Record {idx}: 'expected_is_correct' must be bool."
+                )
+            gt_correct = gt_flag
+        elif "ground_truth_counts" in record:
+            gt_correct, norm_gt = _ground_truth_is_correct(
+                record["ground_truth_counts"],
+                expected_counts,
+                optional_allowed,
+            )
+            exact_count_checks += 1
+            if all(
+                report["detected_counts"].get(item, 0) == norm_gt.get(item, 0)
+                for item in expected_counts
+            ):
+                exact_count_matches += 1
+        else:
+            raise ValueError(
+                f"Record at index {idx} must specify 'ground_truth_counts' "
+                "or 'expected_is_correct'."
+            )
+
+        matched = pred_correct == gt_correct
+        if matched:
+            correct_predictions += 1
+
+        if gt_correct and pred_correct:
+            tp_complete += 1
+        elif not gt_correct and not pred_correct:
+            tn_incomplete += 1
+        elif not gt_correct and pred_correct:
+            fp_complete += 1
+        else:
+            fn_incomplete += 1
+
+        per_package_results.append({
+            "index": idx,
+            "expected_is_correct": gt_correct,
+            "predicted_is_correct": pred_correct,
+            "matched": matched,
+            "report": report,
+        })
+
+    total = len(records)
+    return {
+        "total_packages": total,
+        "correct_predictions": correct_predictions,
+        "inspection_accuracy": correct_predictions / total,
+        "true_positive_complete": tp_complete,
+        "true_negative_incomplete": tn_incomplete,
+        "false_positive_complete": fp_complete,
+        "false_negative_incomplete": fn_incomplete,
+        "exact_count_matches": (
+            exact_count_matches if exact_count_checks == total else None
+        ),
+        "per_package_results": per_package_results,
+    }

@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from Inspection.inspector import (
     counts_from_yolo_label,
     detections_from_yolo,
+    evaluate_inspections,
     inspect_package,
     load_packing_list,
 )
@@ -459,6 +460,10 @@ class TestLoadPackingList(unittest.TestCase):
             os.unlink(tmp_path)
 
 
+# ---------------------------------------------------------------------------
+# Optional-item (4th dataset class) tests
+# ---------------------------------------------------------------------------
+
 class TestOptionalItems(unittest.TestCase):
 
     def test_pencil_sharpener_is_optional_by_default(self):
@@ -503,6 +508,10 @@ class TestOptionalItems(unittest.TestCase):
         with self.assertRaises(ValueError):
             inspect_package([], optional_items="pencil sharpener")
 
+
+# ---------------------------------------------------------------------------
+# Per-class thresholds, IoU deduplication, and filtered outputs
+# ---------------------------------------------------------------------------
 
 class TestPerClassThresholdsAndNMS(unittest.TestCase):
 
@@ -551,6 +560,10 @@ class TestPerClassThresholdsAndNMS(unittest.TestCase):
         self.assertEqual(len(result["accepted_detections"]), 4)
 
 
+# ---------------------------------------------------------------------------
+# Additional validation and normalization tests
+# ---------------------------------------------------------------------------
+
 class TestValidationAndNormalizationAdditions(unittest.TestCase):
 
     def test_bbox_with_nan_raises(self):
@@ -583,6 +596,10 @@ class TestValidationAndNormalizationAdditions(unittest.TestCase):
         result = inspect_package(detections)
         self.assertIn("2 unexpected scissors", result["error_messages"])
 
+
+# ---------------------------------------------------------------------------
+# YOLO adapter & kit evaluation tests
+# ---------------------------------------------------------------------------
 
 class _Scalar:
     def __init__(self, value):
@@ -664,6 +681,46 @@ class TestYoloAdaptersAndEvaluation(unittest.TestCase):
             )
         finally:
             os.unlink(tmp_path)
+
+    def test_evaluate_inspections_computes_accuracy(self):
+        records = [
+            {
+                # Complete kit, predicted complete -> TP
+                "detections": correct_package(),
+                "ground_truth_counts": {"pencil": 2, "eraser": 1, "ruler": 1},
+            },
+            {
+                # Incomplete kit (1 pencil), predicted incomplete -> TN
+                "detections": [make_detection("pencil"), make_detection("eraser"), make_detection("ruler")],
+                "ground_truth_counts": {"pencil": 1, "eraser": 1, "ruler": 1},
+            },
+            {
+                # Complete kit with optional sharpener, predicted complete -> TP
+                "detections": correct_package() + [make_detection("pencil sharpener")],
+                "ground_truth_counts": {
+                    "pencil": 2, "eraser": 1, "ruler": 1, "pencil sharpener": 1
+                },
+            },
+            {
+                # Actually missing ruler, but ruler falsely detected -> FP complete
+                "detections": correct_package(),
+                "ground_truth_counts": {"pencil": 2, "eraser": 1, "ruler": 0},
+            },
+            {
+                # Complete kit, but model missed ruler -> FN incomplete
+                "detections": [make_detection("pencil"), make_detection("pencil"), make_detection("eraser")],
+                "ground_truth_counts": {"pencil": 2, "eraser": 1, "ruler": 1},
+            },
+        ]
+        summary = evaluate_inspections(records)
+        self.assertEqual(summary["total_packages"], 5)
+        self.assertEqual(summary["correct_predictions"], 3)
+        self.assertAlmostEqual(summary["inspection_accuracy"], 0.60)
+        self.assertEqual(summary["true_positive_complete"], 2)
+        self.assertEqual(summary["true_negative_incomplete"], 1)
+        self.assertEqual(summary["false_positive_complete"], 1)
+        self.assertEqual(summary["false_negative_incomplete"], 1)
+        self.assertEqual(summary["exact_count_matches"], 3)
 
 
 # ---------------------------------------------------------------------------
