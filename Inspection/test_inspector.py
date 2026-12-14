@@ -454,6 +454,98 @@ class TestLoadPackingList(unittest.TestCase):
             os.unlink(tmp_path)
 
 
+class TestOptionalItems(unittest.TestCase):
+
+    def test_pencil_sharpener_is_optional_by_default(self):
+        detections = correct_package() + [make_detection("pencil sharpener")]
+        result = inspect_package(detections)
+        self.assertTrue(result["is_correct"])
+        self.assertEqual(result["status"], "correct")
+        self.assertEqual(result["optional_items_detected"], {"pencil sharpener": 1})
+        self.assertEqual(result["unexpected_items"], {})
+
+    def test_strict_mode_flags_pencil_sharpener_as_unexpected(self):
+        detections = correct_package() + [make_detection("pencil sharpener")]
+        result = inspect_package(detections, optional_items=())
+        self.assertFalse(result["is_correct"])
+        self.assertEqual(result["unexpected_items"], {"pencil sharpener": 1})
+        self.assertIn("1 unexpected pencil sharpener", result["error_messages"])
+
+    def test_low_confidence_optional_item_is_skipped(self):
+        detections = correct_package() + [
+            make_detection("pencil sharpener", confidence=0.29)
+        ]
+        result = inspect_package(detections)
+        self.assertTrue(result["is_correct"])
+        self.assertEqual(result["optional_items_detected"], {})
+        self.assertEqual(result["skipped_low_confidence"], 1)
+
+    def test_required_item_takes_precedence_over_optional(self):
+        custom = {"pencil sharpener": 1}
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".json", delete=False, encoding="utf-8"
+        ) as fh:
+            json.dump(custom, fh)
+            tmp_path = fh.name
+        try:
+            result = inspect_package([], packing_list_path=tmp_path)
+            self.assertFalse(result["is_correct"])
+            self.assertIn("1 pencil sharpener missing", result["error_messages"])
+        finally:
+            os.unlink(tmp_path)
+
+    def test_invalid_optional_items_type_raises(self):
+        with self.assertRaises(ValueError):
+            inspect_package([], optional_items="pencil sharpener")
+
+
+class TestPerClassThresholdsAndNMS(unittest.TestCase):
+
+    def test_per_class_threshold_dict(self):
+        detections = [
+            make_detection("pencil", confidence=0.90),
+            make_detection("pencil", confidence=0.40),  # below default 0.50
+            make_detection("eraser", confidence=0.35),  # above eraser 0.30
+            make_detection("ruler", confidence=0.80),
+        ]
+        result = inspect_package(
+            detections,
+            confidence_threshold={"eraser": 0.30, "default": 0.50},
+        )
+        self.assertEqual(result["detected_counts"]["eraser"], 1)
+        self.assertEqual(result["detected_counts"]["pencil"], 1)
+        self.assertEqual(result["skipped_low_confidence"], 1)
+        self.assertEqual(len(result["accepted_detections"]), 3)
+        self.assertEqual(len(result["skipped_detections"]), 1)
+
+    def test_per_class_threshold_dict_uses_default_fallback(self):
+        detections = [
+            make_detection("pencil", confidence=0.60),
+            make_detection("pencil", confidence=0.60),
+            make_detection("eraser", confidence=0.30),
+            make_detection("ruler", confidence=0.60),
+        ]
+        result = inspect_package(
+            detections, confidence_threshold={"eraser": 0.25}
+        )
+        self.assertTrue(result["is_correct"])
+
+    def test_iou_deduplication_suppresses_overlapping_box(self):
+        detections = [
+            make_detection("pencil", bbox=[0, 0, 20, 100]),
+            make_detection("pencil", bbox=[30, 0, 50, 100]),
+            # Overlapping eraser and false sharpener on the same object
+            make_detection("eraser", confidence=0.80, bbox=[100, 100, 150, 150]),
+            make_detection("pencil sharpener", confidence=0.55, bbox=[102, 102, 148, 148]),
+            make_detection("ruler", bbox=[200, 0, 230, 200]),
+        ]
+        result = inspect_package(detections, iou_threshold=0.50)
+        self.assertTrue(result["is_correct"])
+        self.assertEqual(result["suppressed_duplicates"], 1)
+        self.assertEqual(result["optional_items_detected"], {})
+        self.assertEqual(len(result["accepted_detections"]), 4)
+
+
 class TestValidationAndNormalizationAdditions(unittest.TestCase):
 
     def test_bbox_with_nan_raises(self):
@@ -465,6 +557,18 @@ class TestValidationAndNormalizationAdditions(unittest.TestCase):
         d = make_detection("pencil", bbox=[0, 0, float("inf"), 20])
         with self.assertRaises(ValueError):
             inspect_package([d])
+
+    def test_case_insensitive_class_names(self):
+        detections = [
+            make_detection("Pencil"),
+            make_detection("PENCIL"),
+            make_detection("Eraser"),
+            make_detection("Ruler"),
+            make_detection("Pencil Sharpener"),
+        ]
+        result = inspect_package(detections)
+        self.assertTrue(result["is_correct"])
+        self.assertEqual(result["optional_items_detected"], {"pencil sharpener": 1})
 
     def test_scissors_plural_invariant(self):
         detections = correct_package() + [

@@ -1,15 +1,27 @@
+from collections.abc import Iterable
 import json
 import math
 from pathlib import Path
 
 
 # ---------------------------------------------------------------------------
-# Location of the configurable packing list
+# Configuration & dataset defaults
 # ---------------------------------------------------------------------------
 _PACKING_LIST_FILE = Path(__file__).with_name("packing_list.json")
 
 # Default confidence threshold — detections below this are ignored
 DEFAULT_CONFIDENCE_THRESHOLD = 0.50
+
+# Canonical class mapping matching model_training/data.yaml and predict.py
+DEFAULT_CLASS_NAMES = {
+    0: "eraser",
+    1: "pencil",
+    2: "pencil sharpener",
+    3: "ruler",
+}
+
+# Known dataset classes that are optional / not required in the standard kit
+DEFAULT_OPTIONAL_ITEMS = frozenset({"pencil sharpener"})
 
 _INVARIANT_PLURALS = frozenset({"scissors"})
 
@@ -73,7 +85,7 @@ def load_packing_list(filepath=None):
 
 
 # ---------------------------------------------------------------------------
-# Internal helpers
+# Internal validation and normalization helpers
 # ---------------------------------------------------------------------------
 
 def _validate_probability(value, label):
@@ -88,6 +100,61 @@ def _validate_probability(value, label):
             f"{label} must be a finite float in [0, 1]; got: {value!r}"
         )
     return float(value)
+
+
+def _normalize_thresholds(confidence_threshold):
+    """Return (default_threshold, per_class_thresholds) from scalar or dict."""
+    if isinstance(confidence_threshold, dict):
+        if not confidence_threshold:
+            raise ValueError(
+                "'confidence_threshold' dict must not be empty."
+            )
+        default_thresh = DEFAULT_CONFIDENCE_THRESHOLD
+        per_class = {}
+        for raw_name, raw_val in confidence_threshold.items():
+            if not isinstance(raw_name, str) or not raw_name.strip():
+                raise ValueError(
+                    "Class keys in 'confidence_threshold' must be non-empty "
+                    f"strings; got: {raw_name!r}"
+                )
+            key = raw_name.strip().lower()
+            val = _validate_probability(
+                raw_val, f"'confidence_threshold[{raw_name!r}]'"
+            )
+            if key == "default":
+                default_thresh = val
+            else:
+                per_class[key] = val
+        return default_thresh, per_class
+
+    default_thresh = _validate_probability(
+        confidence_threshold, "'confidence_threshold'"
+    )
+    return default_thresh, {}
+
+
+def _normalize_optional_items(optional_items):
+    """Return a frozenset of lowercase optional item names."""
+    if optional_items is None:
+        return DEFAULT_OPTIONAL_ITEMS
+
+    if isinstance(optional_items, (str, bytes, dict)) or not isinstance(
+        optional_items, Iterable
+    ):
+        raise ValueError(
+            "'optional_items' must be an iterable of item name strings; "
+            f"got {type(optional_items).__name__}."
+        )
+
+    normalized = set()
+    for item in optional_items:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError(
+                "Every entry in 'optional_items' must be a non-empty string; "
+                f"got: {item!r}"
+            )
+        normalized.add(item.strip().lower())
+    return frozenset(normalized)
 
 
 def _validate_detection(detection):
@@ -133,6 +200,46 @@ def _validate_detection(detection):
     }
 
 
+def _compute_iou(box_a, box_b):
+    """Compute Intersection-over-Union for two [x1, y1, x2, y2] boxes."""
+    inter_x1 = max(box_a[0], box_b[0])
+    inter_y1 = max(box_a[1], box_b[1])
+    inter_x2 = min(box_a[2], box_b[2])
+    inter_y2 = min(box_a[3], box_b[3])
+
+    inter_w = max(0.0, inter_x2 - inter_x1)
+    inter_h = max(0.0, inter_y2 - inter_y1)
+    inter_area = inter_w * inter_h
+    if inter_area == 0.0:
+        return 0.0
+
+    area_a = (box_a[2] - box_a[0]) * (box_a[3] - box_a[1])
+    area_b = (box_b[2] - box_b[0]) * (box_b[3] - box_b[1])
+    union = area_a + area_b - inter_area
+    return inter_area / union if union > 0.0 else 0.0
+
+
+def _deduplicate_detections(detections, iou_threshold):
+    """Suppress overlapping detections greedily by confidence."""
+    ranked = sorted(
+        enumerate(detections),
+        key=lambda pair: pair[1]["confidence"],
+        reverse=True,
+    )
+    kept_indices = []
+    for idx, det in ranked:
+        if all(
+            _compute_iou(det["bbox"], detections[k]["bbox"]) <= iou_threshold
+            for k in kept_indices
+        ):
+            kept_indices.append(idx)
+
+    kept_set = set(kept_indices)
+    kept = [det for idx, det in enumerate(detections) if idx in kept_set]
+    suppressed = len(detections) - len(kept)
+    return kept, suppressed
+
+
 def _pluralise(count, singular):
     """Return singular or pluralized item name depending on count."""
     if count == 1 or singular.lower() in _INVARIANT_PLURALS:
@@ -165,81 +272,108 @@ def _build_error_messages(expected, detected, unexpected):
 
 
 # ---------------------------------------------------------------------------
-# Main public function
+# Main public inspection function
 # ---------------------------------------------------------------------------
 
-def inspect_package(detections, confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD,
-                    packing_list_path=None):
+def inspect_package(
+    detections,
+    confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD,
+    packing_list_path=None,
+    optional_items=None,
+    iou_threshold=None,
+):
     """Check a list of model detections against the expected packing list.
-
-    This is the single function the application calls.
 
     Parameters
     ----------
     detections : list[dict]
-        Raw output from the object-detection model.  Each element must be a
-        dict with keys ``class_name`` (str), ``confidence`` (float 0–1), and
-        ``bbox`` ([x1, y1, x2, y2]).
-    confidence_threshold : float, optional
-        Detections whose confidence is strictly below this value are ignored.
-        Must be in [0, 1].  Default is 0.50.
+        Output from the object-detection model. Each element must be a dict
+        with keys ``class_name`` (str), ``confidence`` (float in [0, 1]),
+        and ``bbox`` ([x1, y1, x2, y2]).
+    confidence_threshold : float or dict[str, float], optional
+        Detections whose confidence is strictly below the applicable threshold
+        are ignored. A dict maps lowercase class names to thresholds (with
+        optional ``"default"`` fallback; defaults to 0.50).
     packing_list_path : str or Path, optional
-        Override the default ``packing_list.json`` location.  Useful for
-        testing with a custom list.
+        Override the default ``packing_list.json`` location.
+    optional_items : iterable[str], optional
+        Class names allowed in a package without being required or flagged as
+        unexpected. Defaults to ``DEFAULT_OPTIONAL_ITEMS``
+        (``{"pencil sharpener"}``). Pass ``()`` for strict mode.
+    iou_threshold : float, optional
+        If provided (in [0, 1]), apply greedy confidence-ranked NMS across all
+        accepted detections to suppress overlapping duplicate boxes.
 
     Returns
     -------
     dict
-        A structured inspection report (see module docstring for fields).
-
-    Raises
-    ------
-    ValueError
-        If ``detections`` is not a list, ``confidence_threshold`` is out of
-        range, or any individual detection is malformed.
-    FileNotFoundError
-        If the packing list file cannot be found.
+        Structured inspection report (see module docstring for all fields).
     """
-    # ---- validate top-level inputs ----------------------------------------
     if not isinstance(detections, list):
         raise ValueError(
             f"'detections' must be a list; got {type(detections).__name__}."
         )
 
-    if (
-        not isinstance(confidence_threshold, (int, float))
-        or isinstance(confidence_threshold, bool)
-        or not (0.0 <= confidence_threshold <= 1.0)
-    ):
-        raise ValueError(
-            f"'confidence_threshold' must be a float in [0, 1]; "
-            f"got: {confidence_threshold!r}"
+    default_thresh, per_class_thresh = _normalize_thresholds(
+        confidence_threshold
+    )
+    optional_set = _normalize_optional_items(optional_items)
+
+    if iou_threshold is not None:
+        iou_threshold = _validate_probability(
+            iou_threshold, "'iou_threshold'"
         )
 
-    # ---- load packing list ------------------------------------------------
     expected_counts = load_packing_list(packing_list_path)
 
-    # ---- count detections -------------------------------------------------
+    # Canonical lowercase -> packing list key lookup
+    canonical_expected = {
+        item.strip().lower(): item for item in expected_counts
+    }
+    optional_allowed = optional_set - set(canonical_expected)
+
+    accepted_raw = []
+    skipped_detections = []
+
+    for raw_detection in detections:
+        norm = _validate_detection(raw_detection)
+        key = norm["class_name"].lower()
+
+        if key in canonical_expected:
+            norm["class_name"] = canonical_expected[key]
+        elif key in optional_allowed:
+            norm["class_name"] = key
+
+        item_thresh = per_class_thresh.get(key, default_thresh)
+        if norm["confidence"] < item_thresh:
+            skipped_detections.append(norm)
+        else:
+            accepted_raw.append(norm)
+
+    suppressed_duplicates = 0
+    if iou_threshold is not None and accepted_raw:
+        accepted_detections, suppressed_duplicates = _deduplicate_detections(
+            accepted_raw, iou_threshold
+        )
+    else:
+        accepted_detections = accepted_raw
+
     detected_counts = {item: 0 for item in expected_counts}
-    unexpected_items = {}   # items seen but not in the packing list
-    skipped_count = 0       # detections below the confidence threshold
+    optional_items_detected = {}
+    unexpected_items = {}
 
-    for detection in detections:
-        _validate_detection(detection)
-
-        item = detection["class_name"].strip()
-        conf = detection["confidence"]
-
-        if conf < confidence_threshold:
-            skipped_count += 1
-            continue
-
+    for det in accepted_detections:
+        item = det["class_name"]
+        key = item.lower()
         if item in detected_counts:
             detected_counts[item] += 1
+        elif key in optional_allowed:
+            optional_items_detected[key] = (
+                optional_items_detected.get(key, 0) + 1
+            )
         else:
             unexpected_items[item] = unexpected_items.get(item, 0) + 1
 
-    # ---- compare and build report -----------------------------------------
     error_messages = _build_error_messages(
         expected_counts, detected_counts, unexpected_items
     )
@@ -252,12 +386,16 @@ def inspect_package(detections, confidence_threshold=DEFAULT_CONFIDENCE_THRESHOL
         message = "Correct package: all required items are present."
 
     return {
-        "status":                  status,
-        "is_correct":              not error_messages,
-        "expected_counts":         expected_counts,
-        "detected_counts":         detected_counts,
-        "unexpected_items":        unexpected_items,
-        "error_messages":          error_messages,
-        "message":                 message,
-        "skipped_low_confidence":  skipped_count,
+        "status": status,
+        "is_correct": not error_messages,
+        "expected_counts": expected_counts,
+        "detected_counts": detected_counts,
+        "optional_items_detected": optional_items_detected,
+        "unexpected_items": unexpected_items,
+        "error_messages": error_messages,
+        "message": message,
+        "skipped_low_confidence": len(skipped_detections),
+        "suppressed_duplicates": suppressed_duplicates,
+        "accepted_detections": accepted_detections,
+        "skipped_detections": skipped_detections,
     }
