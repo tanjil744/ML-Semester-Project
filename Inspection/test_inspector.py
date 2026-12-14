@@ -10,7 +10,11 @@ import unittest
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from Inspection.inspector import inspect_package, load_packing_list
+from Inspection.inspector import (
+    detections_from_yolo,
+    inspect_package,
+    load_packing_list,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -577,6 +581,67 @@ class TestValidationAndNormalizationAdditions(unittest.TestCase):
         ]
         result = inspect_package(detections)
         self.assertIn("2 unexpected scissors", result["error_messages"])
+
+
+class _Scalar:
+    def __init__(self, value):
+        self._value = value
+
+    def item(self):
+        return self._value
+
+
+class _Array2D:
+    def __init__(self, row):
+        self._row = row
+
+    def __len__(self):
+        return 1
+
+    def __getitem__(self, idx):
+        if idx != 0:
+            raise IndexError(idx)
+        return self
+
+    def tolist(self):
+        return list(self._row)
+
+
+class _FakeBox:
+    def __init__(self, cls_id, conf, xyxy):
+        self.cls = _Scalar(cls_id)
+        self.conf = _Scalar(conf)
+        self.xyxy = _Array2D(xyxy)
+
+
+class _FakeResult:
+    def __init__(self, boxes, names=None):
+        self.boxes = boxes
+        self.names = names
+
+
+class TestYoloAdaptersAndEvaluation(unittest.TestCase):
+
+    def test_detections_from_yolo_with_mock_result(self):
+        fake = _FakeResult(
+            boxes=[
+                _FakeBox(1, 0.91, [10, 10, 40, 120]),
+                _FakeBox(1, 0.88, [50, 10, 80, 120]),
+                _FakeBox(0, 0.85, [90, 20, 130, 60]),
+                _FakeBox(3, 0.82, [140, 10, 170, 200]),
+                _FakeBox(2, 0.77, [180, 30, 210, 60]),
+            ],
+            names={0: "eraser", 1: "pencil", 2: "pencil sharpener", 3: "ruler"},
+        )
+        detections = detections_from_yolo(fake)
+        self.assertEqual(len(detections), 5)
+        result = inspect_package(detections)
+        self.assertTrue(result["is_correct"])
+        self.assertEqual(result["optional_items_detected"], {"pencil sharpener": 1})
+
+    def test_detections_from_yolo_none_or_empty(self):
+        self.assertEqual(detections_from_yolo(None), [])
+        self.assertEqual(detections_from_yolo(_FakeResult(boxes=None)), [])
 
 
 # ---------------------------------------------------------------------------

@@ -271,6 +271,34 @@ def _build_error_messages(expected, detected, unexpected):
     return errors
 
 
+def _scalar_to_number(value):
+    """Convert scalar, 1-element list/tuple, or tensor-like to Python number."""
+    if hasattr(value, "item"):
+        return value.item()
+    if isinstance(value, (list, tuple)):
+        if len(value) != 1:
+            raise ValueError(f"Expected scalar value, got {value!r}")
+        return _scalar_to_number(value[0])
+    return value
+
+
+def _resolve_class_name(class_id, class_names):
+    """Look up class_id in a dict or sequence mapping."""
+    if isinstance(class_names, dict):
+        if class_id in class_names:
+            return str(class_names[class_id])
+        if str(class_id) in class_names:
+            return str(class_names[str(class_id)])
+        return f"class_{class_id}"
+
+    if isinstance(class_names, (list, tuple)):
+        if 0 <= class_id < len(class_names):
+            return str(class_names[class_id])
+        return f"class_{class_id}"
+
+    return f"class_{class_id}"
+
+
 # ---------------------------------------------------------------------------
 # Main public inspection function
 # ---------------------------------------------------------------------------
@@ -399,3 +427,65 @@ def inspect_package(
         "accepted_detections": accepted_detections,
         "skipped_detections": skipped_detections,
     }
+
+
+# ---------------------------------------------------------------------------
+# Pipeline adapters & kit-level evaluation helpers
+# ---------------------------------------------------------------------------
+
+def detections_from_yolo(result, class_names=None):
+    """Convert an Ultralytics YOLO ``Results`` object to detection dicts.
+
+    Uses duck typing so ``Inspection`` requires no third-party runtime
+    dependency on ``ultralytics``.
+
+    Parameters
+    ----------
+    result : object or None
+        Single prediction object (e.g. ``model.predict(...)[0]``) exposing
+        ``.boxes`` and optionally ``.names``.
+    class_names : dict[int, str] or sequence[str], optional
+        Override class ID -> name mapping. Defaults to ``result.names`` if
+        present, otherwise ``DEFAULT_CLASS_NAMES``.
+
+    Returns
+    -------
+    list[dict]
+        List of ``{"class_name", "confidence", "bbox"}`` dicts ready for
+        ``inspect_package()``.
+    """
+    if result is None:
+        return []
+
+    boxes = getattr(result, "boxes", None)
+    if boxes is None:
+        return []
+
+    names_map = class_names
+    if names_map is None:
+        names_map = getattr(result, "names", None)
+    if names_map is None:
+        names_map = DEFAULT_CLASS_NAMES
+
+    detections = []
+    for box in boxes:
+        class_id = int(_scalar_to_number(box.cls))
+        confidence = float(_scalar_to_number(box.conf))
+
+        raw_xyxy = box.xyxy
+        if hasattr(raw_xyxy, "__len__") and len(raw_xyxy) == 1 and not isinstance(
+            raw_xyxy[0], (int, float)
+        ):
+            raw_xyxy = raw_xyxy[0]
+        if hasattr(raw_xyxy, "tolist"):
+            bbox = [float(v) for v in raw_xyxy.tolist()]
+        else:
+            bbox = [float(v) for v in raw_xyxy]
+
+        detections.append({
+            "class_name": _resolve_class_name(class_id, names_map),
+            "confidence": confidence,
+            "bbox": bbox,
+        })
+
+    return detections
