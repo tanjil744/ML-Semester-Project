@@ -11,6 +11,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from Inspection.inspector import (
+    counts_from_yolo_label,
     detections_from_yolo,
     inspect_package,
     load_packing_list,
@@ -642,6 +643,27 @@ class TestYoloAdaptersAndEvaluation(unittest.TestCase):
     def test_detections_from_yolo_none_or_empty(self):
         self.assertEqual(detections_from_yolo(None), [])
         self.assertEqual(detections_from_yolo(_FakeResult(boxes=None)), [])
+
+    def test_counts_from_yolo_label(self):
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".txt", delete=False, encoding="utf-8"
+        ) as fh:
+            fh.write(
+                "0 0.5 0.5 0.1 0.1\n"
+                "1 0.2 0.3 0.1 0.4\n"
+                "1 0.3 0.3 0.1 0.4\n"
+                "2 0.7 0.7 0.1 0.1\n"
+                "3 0.8 0.5 0.1 0.6\n"
+            )
+            tmp_path = fh.name
+        try:
+            counts = counts_from_yolo_label(tmp_path)
+            self.assertEqual(
+                counts,
+                {"eraser": 1, "pencil": 2, "pencil sharpener": 1, "ruler": 1},
+            )
+        finally:
+            os.unlink(tmp_path)
 
 
 # ---------------------------------------------------------------------------

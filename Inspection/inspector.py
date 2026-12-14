@@ -489,3 +489,36 @@ def detections_from_yolo(result, class_names=None):
         })
 
     return detections
+
+
+def counts_from_yolo_label(label_path, class_names=None):
+    """Parse a YOLO ``.txt`` label file into per-class ground-truth counts."""
+    path = Path(label_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Label file not found: {path}")
+
+    names_map = DEFAULT_CLASS_NAMES if class_names is None else class_names
+    counts = {}
+
+    for line_no, line in enumerate(
+        path.read_text(encoding="utf-8-sig").splitlines(), start=1
+    ):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        fields = stripped.split()
+        if len(fields) != 5:
+            raise ValueError(
+                f"{path}, line {line_no}: expected 5 fields, got {len(fields)}"
+            )
+        try:
+            class_id = int(fields[0])
+        except ValueError as exc:
+            raise ValueError(
+                f"{path}, line {line_no}: invalid class_id {fields[0]!r}"
+            ) from exc
+
+        name = _resolve_class_name(class_id, names_map)
+        counts[name] = counts.get(name, 0) + 1
+
+    return counts
