@@ -47,7 +47,7 @@ from pathlib import Path
 
 
 # ---------------------------------------------------------------------------
-# Configuration & dataset defaults
+# Dataset settings
 # ---------------------------------------------------------------------------
 _PACKING_LIST_FILE = Path(__file__).with_name("packing_list.json")
 
@@ -472,7 +472,7 @@ def inspect_package(
 
 
 # ---------------------------------------------------------------------------
-# Pipeline adapters & kit-level evaluation helpers
+#                    YOLO helpers and evaluation
 # ---------------------------------------------------------------------------
 
 def detections_from_yolo(result, class_names=None):
@@ -533,32 +533,64 @@ def detections_from_yolo(result, class_names=None):
     return detections
 
 
+
 def counts_from_yolo_label(label_path, class_names=None):
-    """Parse a YOLO ``.txt`` label file into per-class ground-truth counts."""
+    """Count items from a YOLO label file."""
+
     path = Path(label_path)
+
     if not path.is_file():
         raise FileNotFoundError(f"Label file not found: {path}")
 
-    names_map = DEFAULT_CLASS_NAMES if class_names is None else class_names
+    names_map = (
+        DEFAULT_CLASS_NAMES if class_names is None
+        else class_names
+    )
     counts = {}
 
     for line_no, line in enumerate(
-        path.read_text(encoding="utf-8-sig").splitlines(), start=1
+        path.read_text(encoding="utf-8-sig").splitlines(),
+        start=1
     ):
         stripped = line.strip()
+
         if not stripped:
             continue
+
         fields = stripped.split()
+
         if len(fields) != 5:
             raise ValueError(
-                f"{path}, line {line_no}: expected 5 fields, got {len(fields)}"
+                f"{path}, line {line_no}: expected 5 fields"
             )
+
         try:
             class_id = int(fields[0])
+            x, y, width, height = map(float, fields[1:])
         except ValueError as exc:
             raise ValueError(
-                f"{path}, line {line_no}: invalid class_id {fields[0]!r}"
+                f"{path}, line {line_no}: invalid label"
             ) from exc
+
+        if class_id < 0:
+            raise ValueError(
+                f"{path}, line {line_no}: invalid class ID"
+            )
+
+        # Check normalized box coordinates
+        values = (x, y, width, height)
+
+        if (
+            not all(
+                math.isfinite(v) and 0 <= v <= 1
+                for v in values
+            )
+            or width == 0
+            or height == 0
+        ):
+            raise ValueError(
+                f"{path}, line {line_no}: invalid bounding box"
+            )
 
         name = _resolve_class_name(class_id, names_map)
         counts[name] = counts.get(name, 0) + 1
@@ -605,11 +637,12 @@ def _ground_truth_is_correct(
 
 
 def evaluate_inspections(
-    records,
-    confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD,
-    packing_list_path=None,
-    optional_items=None,
-    iou_threshold=None,
+   report = inspect_package(
+    record["detections"],
+    confidence_threshold=confidence_threshold,
+    packing_list_path=packing_list_path,
+    optional_items=optional_set,
+    iou_threshold=iou_threshold,
 ):
     """Evaluate package-completeness accuracy across a batch of test kits.
 
