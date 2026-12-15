@@ -1,56 +1,78 @@
-# Inspection
 
-This module reads object detections from the model, filters and counts each item, and checks whether the package contents match the expected packing list.
+# Inspection (Part 3)
+
+This module checks whether the items detected by the YOLO
+model match the expected packing list. It identifies missing,
+extra and unexpected items in a package.
 
 ## Files
 
 | File | Description |
-|------|-------------|
-| `inspector.py` | Main inspection logic, YOLO/label adapters, and batch evaluation |
-| `packing_list.json` | Expected required items in one package |
-| `test_inspector.py` | Unit tests |
-| `demo.py` | Example outputs using simulated detections |
+| --- | --- |
+| inspector.py | Main inspection logic and evaluation |
+| packing_list.json | Required items and quantities |
+| demo.py | Example inspection scenarios |
+| test_inspector.py | Unit tests |
+| __init__.py | Imports for the inspection module |
 
-## Dataset & Packing List Alignment
+## Packing List
 
-The trained YOLO model (`model_training/data.yaml`) detects four classes:
-`eraser`, `pencil`, `pencil sharpener`, and `ruler`.
+A correct package should contain:
 
-The required kit in `packing_list.json` is:
+- 2 pencils
+- 1 eraser
+- 1 ruler
 
-```json
-{
-  "pencil": 2,
-  "eraser": 1,
-  "ruler": 1
-}
-```
+The dataset also includes pencil sharpener. It is treated
+as an optional item by default.
 
-- **`pencil sharpener`** is treated as an allowed **optional item** by default (`DEFAULT_OPTIONAL_ITEMS`), matching the project specification (`README.md`, `model_training/README.md`, and `model_training/predict.py`). Detected sharpeners are recorded under `optional_items_detected` without failing a valid kit. Pass `optional_items=()` to `inspect_package()` for strict mode.
-- **Per-class confidence & NMS:** `confidence_threshold` accepts either a scalar `float` (default `0.50`) or a `dict` mapping class names to thresholds (with optional `"default"` fallback). Passing `iou_threshold` suppresses overlapping duplicate boxes.
+## How It Works
 
-## Integration Helpers
+1. Receive detections from the YOLO model.
+2. Check the detection format.
+3. Filter out low-confidence detections.
+4. Remove overlapping boxes if NMS is enabled.
+5. Count the detected items.
+6. Compare the counts with the packing list.
+7. Return the package status and any errors.
 
-- `detections_from_yolo(result, class_names=None)` — converts an Ultralytics `Results` object into the standard `list[dict]` format expected by `inspect_package()` (with zero third-party imports inside `Inspection`).
-- `counts_from_yolo_label(label_path, class_names=None)` — parses a YOLO `.txt` label file into ground-truth class counts.
-- `evaluate_inspections(records, ...)` — computes package-completeness `inspection_accuracy` and confusion counts (`true_positive_complete`, `true_negative_incomplete`, `false_positive_complete`, `false_negative_incomplete`) for `results/final_evaluation.csv`.
+The default confidence threshold is 0.50.
+Different thresholds can also be used for each class.
 
-## How to run
+NMS compares boxes across classes and may suppress
+different objects if their boxes overlap too much.
 
-Run the demo:
+## Helper Functions
+
+- `inspect_package()` checks whether a package is correct.
+- `detections_from_yolo()` converts YOLO predictions into
+  the format used by the inspection module.
+- `counts_from_yolo_label()` reads item counts from
+  dataset label files.
+- `evaluate_inspections()` calculates inspection accuracy
+  and confusion matrix counts for multiple packages.
+
+The exact count metric compares required items only.
+The evaluation function returns results as a dictionary.
+
+## How to Run
+
+Run the demo from the project root:
+
 ```bash
-python Inspection/demo.py
+python3 -m Inspection.demo
 ```
 
-Run the tests:
+Run the unit tests:
+
 ```bash
-python Inspection/test_inspector.py
+python3 -m unittest Inspection.test_inspector -v
 ```
 
-## Output example
+The demo uses simulated detections.
 
-```
-Correct package: all required items are present.
-Incorrect package: 1 pencil missing.
-Incorrect package: 1 extra ruler.
-```
+## Example Results
+
+- Correct package: all required items are present.
+- Incorrect package: 1 pencil missing.
+- Incorrect package: 1 extra ruler.
