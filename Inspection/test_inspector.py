@@ -725,5 +725,70 @@ class TestYoloAdaptersAndEvaluation(unittest.TestCase):
 
 # ---------------------------------------------------------------------------
 
+
+class TestInspectionEdgeCases(unittest.TestCase):
+
+    def test_optional_items_in_batch(self):
+        detections = correct_package() + [
+            make_detection("pencil sharpener")
+        ]
+
+        counts = {
+            "pencil": 2,
+            "eraser": 1,
+            "ruler": 1,
+            "pencil sharpener": 1
+        }
+
+        records = [
+            {
+                "detections": detections,
+                "ground_truth_counts": counts
+            },
+            {
+                "detections": detections,
+                "ground_truth_counts": counts
+            }
+        ]
+
+        optional = (
+            item for item in ["pencil sharpener"]
+        )
+
+        result = evaluate_inspections(
+            records,
+            optional_items=optional
+        )
+
+        self.assertEqual(result["correct_predictions"], 2)
+        self.assertEqual(result["true_positive_complete"], 2)
+
+    def test_invalid_yolo_coordinates(self):
+        invalid_labels = [
+            "1 bad 0.5 0.1 0.1",
+            "1 nan 0.5 0.1 0.1",
+            "1 inf 0.5 0.1 0.1",
+            "1 1.2 0.5 0.1 0.1",
+            "1 0.5 0.5 0 0.1",
+            "-1 0.5 0.5 0.1 0.1"
+        ]
+
+        for label in invalid_labels:
+            with self.subTest(label=label):
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    suffix=".txt",
+                    delete=False,
+                    encoding="utf-8"
+                ) as file:
+                    file.write(label + "\n")
+                    path = file.name
+
+                try:
+                    with self.assertRaises(ValueError):
+                        counts_from_yolo_label(path)
+                finally:
+                    os.unlink(path)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
