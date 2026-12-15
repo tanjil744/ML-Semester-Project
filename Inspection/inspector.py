@@ -72,6 +72,7 @@ _INVARIANT_PLURALS = frozenset({"scissors"})
 # Public helper: load and validate packing_list.json
 # ---------------------------------------------------------------------------
 
+
 def load_packing_list(filepath=None):
     """Load the expected item counts from a JSON file.
 
@@ -94,7 +95,6 @@ def load_packing_list(filepath=None):
         If the file content is not a valid packing list.
     """
     path = Path(filepath) if filepath else _PACKING_LIST_FILE
-
     if not path.is_file():
         raise FileNotFoundError(
             f"Packing list not found: {path}\n"
@@ -472,7 +472,7 @@ def inspect_package(
 
 
 # ---------------------------------------------------------------------------
-#                    YOLO helpers and evaluation
+# YOLO helpers and evaluation
 # ---------------------------------------------------------------------------
 
 def detections_from_yolo(result, class_names=None):
@@ -531,7 +531,6 @@ def detections_from_yolo(result, class_names=None):
         })
 
     return detections
-
 
 
 def counts_from_yolo_label(label_path, class_names=None):
@@ -637,12 +636,11 @@ def _ground_truth_is_correct(
 
 
 def evaluate_inspections(
-   report = inspect_package(
-    record["detections"],
-    confidence_threshold=confidence_threshold,
-    packing_list_path=packing_list_path,
-    optional_items=optional_set,
-    iou_threshold=iou_threshold,
+    records,
+    confidence_threshold=DEFAULT_CONFIDENCE_THRESHOLD,
+    packing_list_path=None,
+    optional_items=None,
+    iou_threshold=None,
 ):
     """Evaluate package-completeness accuracy across a batch of test kits.
 
@@ -683,7 +681,7 @@ def evaluate_inspections(
             record["detections"],
             confidence_threshold=confidence_threshold,
             packing_list_path=packing_list_path,
-            optional_items=optional_items,
+            optional_items=optional_set,
             iou_threshold=iou_threshold,
         )
         pred_correct = report["is_correct"]
