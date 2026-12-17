@@ -1,0 +1,26 @@
+Reading train: 2284 images
+  Read 250/2284
+  Read 500/2284
+  Read 750/2284
+  Read 1000/2284
+  Read 1250/2284
+  Read 1500/2284
+  Read 1750/2284
+  Read 2000/2284
+  Read 2250/2284
+Reading valid: 103 images
+Reading test: 198 images
+Comparing train vs valid...
+Comparing train vs test...
+Comparing valid vs test...
+
+SPLIT OVERLAP SCREENING
+Decoded images: 2585
+Decode errors: 0
+Cross-split image pairs compared: 707878
+Byte-identical cross-split groups: 0
+Normalized filename cross-split groups: 0
+Perceptual candidate pairs: 12
+Previously reviewed groups passing: 7/7
+JSON report saved: overlap.json
+Candidates require visual review. No images or labels were changed.
