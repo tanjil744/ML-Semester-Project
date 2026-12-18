@@ -59,7 +59,11 @@ if uploaded_file:
             model_path = ROOT / model_path
 
         if not model_path.is_file():
-            st.error(\n                f"Trained YOLO weights not found at: {model_path}. "\n                "Copy your team’s best.pt to the default model folder or enter "\n                "its full path in the sidebar."\n            )
+            st.error(
+                f"Trained YOLO weights not found at: {model_path}. "
+                "Copy your team’s best.pt to the default model folder or enter "
+                "its full path in the sidebar."
+            )
             st.stop()
 
         try:
