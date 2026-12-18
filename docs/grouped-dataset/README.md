@@ -8,7 +8,7 @@ Dataset preparation: Md Tanjil Rahman (Part 1).
 | Validation | 103 | 103 |
 | Test | 198 | 198 |
 
-The three TXT lists contain paths relative to the extracted dataset folder. Use Stationery_Grouped_Rebuild.zip from the team handoff when available. Extract it, then open the folder that contains data.yaml and train/, valid/, and test/. The archive is distributed separately from Git. A shared download URL can be added here once available.
+The three TXT lists contain paths relative to the extracted dataset folder. Use Stationery_Grouped_Rebuild.zip from the team handoff when available. Extract it, then open the folder that contains data.yaml and train/, valid/, and test/. The archive is distributed separately from Git. [Download Stationery_Grouped_Rebuild.zip from Google Drive](https://drive.google.com/file/d/11-wUK6wL5WnUcrVTr_c8X-9VU8ZFnxgH/view?usp=drivesdk). The archive's Drive SHA-256 matches the checksum below. If Drive requests access, ask the folder owner for Viewer access.
 
 Source: [Stationery v7, Lalaworkspace](https://universe.roboflow.com/lalaworkspace/stationery-l7qrn/dataset/7), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). This release cleans YOLO labels and regroups reviewed image families. Class order: eraser, pencil, pencil sharpener, ruler.
 
