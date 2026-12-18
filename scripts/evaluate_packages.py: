@@ -1,0 +1,126 @@
+
+import argparse
+import csv
+import json
+import time
+from pathlib import Path
+
+from ultralytics import YOLO
+
+from Inspection.inspector import (
+    detections_from_yolo,
+    evaluate_inspections,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--weights", required=True)
+parser.add_argument(
+    "--manifest",
+    default="results/package_test_manifest.csv"
+)
+parser.add_argument("--confidence", type=float, default=0.50)
+args = parser.parse_args()
+
+weights = Path(args.weights)
+if not weights.is_absolute():
+    weights = ROOT / weights
+
+manifest = Path(args.manifest)
+if not manifest.is_absolute():
+    manifest = ROOT / manifest
+
+if not weights.is_file():
+    raise FileNotFoundError(weights)
+
+model = YOLO(str(weights))
+records = []
+total_time = 0.0
+
+with manifest.open(encoding="utf-8", newline="") as f:
+    reader = csv.DictReader(f)
+
+    for row in reader:
+        image_path = Path(row["image"])
+
+        if not image_path.is_absolute():
+            image_path = ROOT / image_path
+
+        if not image_path.is_file():
+            raise FileNotFoundError(image_path)
+
+        ground_truth = json.loads(row["ground_truth_counts"])
+
+        start = time.perf_counter()
+
+        prediction = model.predict(
+            str(image_path),
+            conf=0.0,
+            verbose=False
+        )[0]
+
+        detections = detections_from_yolo(prediction)
+        total_time += time.perf_counter() - start
+
+        records.append({
+            "detections": detections,
+            "ground_truth_counts": ground_truth
+        })
+
+result = evaluate_inspections(
+    records,
+    confidence_threshold=args.confidence
+)
+
+accuracy = result["inspection_accuracy"]
+
+print("\nPACKAGE EVALUATION")
+print("Total packages:", result["total_packages"])
+print("Correct predictions:", result["correct_predictions"])
+print("Inspection accuracy:", f"{accuracy:.4f}")
+print("Correct packages accepted:",
+      result["true_positive_complete"])
+print("Incorrect packages rejected:",
+      result["true_negative_incomplete"])
+print("Incorrect packages falsely accepted:",
+      result["false_positive_complete"])
+print("Correct packages falsely rejected:",
+      result["false_negative_incomplete"])
+print("Average processing time:",
+      f"{total_time / len(records):.4f} seconds")
+
+# Update the existing evaluation CSV.
+output = ROOT / "results/final_evaluation.csv"
+output.parent.mkdir(parents=True, exist_ok=True)
+
+if output.exists():
+    with output.open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+else:
+    rows = []
+
+found = False
+for row in rows:
+    if row["Metric"] == "Inspection Accuracy":
+        row["Value"] = f"{accuracy:.6f}"
+        row["Notes"] = (
+            f"{result['total_packages']} assembled test packages"
+        )
+        found = True
+
+if not found:
+    rows.append({
+        "Metric": "Inspection Accuracy",
+        "Value": f"{accuracy:.6f}",
+        "Notes": f"{result['total_packages']} assembled test packages"
+    })
+
+with output.open("w", newline="", encoding="utf-8") as f:
+    writer = csv.DictWriter(
+        f, fieldnames=["Metric", "Value", "Notes"]
+    )
+    writer.writeheader()
+    writer.writerows(rows)
+
+print("Saved:", output)
