@@ -1,0 +1,7 @@
+
+streamlit
+ultralytics
+Pillow
+PyYAML
+opencv-python
+pytest
