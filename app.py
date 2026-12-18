@@ -11,7 +11,7 @@ from Inspection.inspector import (
     detections_from_yolo,
 )
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent
 
 st.set_page_config(
     page_title="Packaging Quality Inspection",
@@ -33,6 +33,7 @@ default_weights = (
 weights_path = st.sidebar.text_input(
     "Model weights path",
     str(default_weights),
+    help="Use the trained stationery YOLO checkpoint. Relative paths start in the repository folder.",
 )
 
 confidence = st.sidebar.slider(
@@ -52,13 +53,13 @@ if uploaded_file:
 
     if st.button("Inspect Package", type="primary"):
 
-        model_path = Path(weights_path)
+        model_path = Path(weights_path.strip().strip('"')).expanduser()
 
         if not model_path.is_absolute():
             model_path = ROOT / model_path
 
         if not model_path.is_file():
-            st.error(f"Model not found: {model_path}")
+            st.error(\n                f"Trained YOLO weights not found at: {model_path}. "\n                "Copy your team’s best.pt to the default model folder or enter "\n                "its full path in the sidebar."\n            )
             st.stop()
 
         try:
@@ -69,7 +70,7 @@ if uploaded_file:
 
                 prediction = model.predict(
                     source=image,
-                    conf=0.0,
+                    conf=confidence,
                     verbose=False,
                 )[0]
 
@@ -84,7 +85,7 @@ if uploaded_file:
 
             st.subheader("Detection Results")
 
-            annotated = prediction.plot(conf=confidence)
+            annotated = prediction.plot()
             annotated = annotated[:, :, ::-1]
 
             st.image(
