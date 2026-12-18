@@ -5,8 +5,7 @@ Model Training and Analysis Report
 Dataset: Roboflow Stationery Dataset (Version 7)
 
 Object Detection Models: YOLO11n, YOLO11s and SSD MobileNetV3
-
-- 1. Abstract
+** Abstract**
 
 This project develops a computer vision-based quality inspection system to automate the verification of stationery packages. The primary objective is to identify stationery items inside a package, count the detected objects, and determine whether the package contains the required items.
 
@@ -20,7 +19,7 @@ The best reported YOLO11n test result achieved 0.821 mAP@0.5 and 0.631 mAP@0.5:0
 
 foundation for developing a more reliable automated packaging inspection system.
 
-- 2. Introduction
+**Introduction**
 
 Manual inspection of packaged products can be time-consuming and inconsistent. Computer vision provides an opportunity to automate this process by identifying and counting objects using images. The proposed system is designed to inspect stationery packages using an overhead camera positioned near the end of a conveyor belt.
 
@@ -522,7 +521,7 @@ Evaluate inference speed, model size, and resource requirements for deployment.
 Test the complete pipeline under different lighting conditions, object arrangements, and package configurations. Measure package-level accuracy in addition to object-detection mAP.
 
 
-- 10. Conclusion
+**Conclusion**
 
 This project investigated deep learning-based object detection for automated stationery packaging inspection.
 
