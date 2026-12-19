@@ -4,7 +4,8 @@ Model Training and Analysis Report
 
 Dataset: Roboflow Stationery Dataset (Version 7)
 
-Object Detection Models: YOLO11n, YOLO11s and SSD MobileNetV3
+Object Detection Models: YOLO11n and SSD MobileNetV3 , YOLO11s(in Future)
+
 ** Abstract**
 
 This project develops a computer vision-based quality inspection system to automate the verification of stationery packages. The primary objective is to identify stationery items inside a package, count the detected objects, and determine whether the package contains the required items.
