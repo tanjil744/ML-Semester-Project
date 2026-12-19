@@ -1,0 +1,11 @@
+ML-Semester-Project/
+│
+├── data/
+│   └── package_test/
+│       ├── correct_01.jpg
+│       ├── missing_01.jpg
+│       └── extra_01.jpg
+│
+└── results/
+    ├── final_evaluation.csv
+    └── package_test_manifest.csv
