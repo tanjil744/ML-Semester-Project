@@ -1,0 +1,8 @@
+ML-Semester-Project/
+│
+├── model_training/
+│   └── runs/
+│       └── packaging/
+│           └── baseline/
+│               └── weights/
+│                   └── best.pt
